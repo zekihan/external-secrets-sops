@@ -1,6 +1,6 @@
 GO := go
 GOLANGCI_LINT_VERSION := 2.16.0
-GORELEASER_VERSION := 2.20.3
+GORELEASER_VERSION := 2.20.6
 RELEASE_VERSION := $(shell cat VERSION)
 
 .PHONY: fmt tidy lint test test/cover build run audit build/local build/all build/release/all build/release/docker release check-tools check-release-tools
