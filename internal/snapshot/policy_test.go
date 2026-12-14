@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
 	"github.com/zekihan/external-secrets-sops/internal/decrypt"
 	"github.com/zekihan/external-secrets-sops/internal/source"
 	"github.com/zekihan/external-secrets-sops/internal/testutil"
@@ -68,14 +66,10 @@ func TestCandidatePolicyBeforeAnyDecryption(t *testing.T) {
 
 func TestDualRecipientCandidateBeyondFormerBudget(t *testing.T) {
 	cfg := testutil.Config(t)
-	next, err := age.GenerateX25519Identity()
-	if err != nil {
-		t.Fatal(err)
-	}
 	rotated := testutil.EncryptRecipients(
 		t,
 		"value: fixture\n",
-		next.Recipient().String(),
+		testutil.UnheldRecipient,
 		testutil.FixtureRecipient,
 	)
 	// 137 documents (the cluster-1 scope that motivated OPS-483) plus growth,
