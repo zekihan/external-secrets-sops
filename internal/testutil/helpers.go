@@ -43,6 +43,10 @@ func Encrypt(t testing.TB, plain string) []byte {
 // FixtureRecipient matches the public fixture identity in testdata/key.txt.
 const FixtureRecipient = "age17jc9ncn8vpajqjq3sfcpuyp30netw68qm3jnmez6asngdeg0zd6qcqv2nd"
 
+// UnheldRecipient is an X25519 recipient whose identity was discarded, so
+// documents encrypted to it must fall back to another recipient.
+const UnheldRecipient = "age1v08auv0pndza46u7f2unv0vqezvjanatjf5seultvjv09qpnepwsl8a2ju"
+
 func EncryptGroups(t testing.TB, plain string, count int) []byte {
 	t.Helper()
 	groups := make([][]string, count)

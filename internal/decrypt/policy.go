@@ -114,6 +114,12 @@ func validateDocument(encrypted []byte) (int, error) {
 	return total, nil
 }
 
+// localAgeRecipient only recognizes recipients of existing documents; nothing is
+// encrypted to them. age v1.4.0 deprecates parsing X25519 and SSH recipients to
+// steer new encryption to hybrid keys. Its suggested ParseHybridRecipient
+// rejects both and age has no other parser for them, so keep these.
+//
+//nolint:staticcheck // SA1019: documents encrypted to X25519 and SSH keys must still decrypt.
 func localAgeRecipient(recipient string) bool {
 	if _, err := age.ParseX25519Recipient(recipient); err == nil {
 		return true

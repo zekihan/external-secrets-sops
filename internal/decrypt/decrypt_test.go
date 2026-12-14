@@ -79,7 +79,7 @@ func TestPGP(t *testing.T) {
 
 func TestWrongAgeIdentity(t *testing.T) {
 	encrypted := testutil.Encrypt(t, "value: protected")
-	wrong, err := age.GenerateX25519Identity()
+	wrong, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -191,14 +191,10 @@ func TestDefaultCandidateBudgetMatchesConfig(t *testing.T) {
 // A dual-recipient rotation of every document must fit the default budget
 // even when the documents alone exceed the former fixed limit of 256.
 func TestDualRecipientRotationWithinDefaultBudget(t *testing.T) {
-	next, err := age.GenerateX25519Identity()
-	if err != nil {
-		t.Fatal(err)
-	}
 	rotated := testutil.EncryptRecipients(
 		t,
 		"canary: fixture-only-value\n",
-		next.Recipient().String(),
+		testutil.UnheldRecipient,
 		testutil.FixtureRecipient,
 	)
 	documents := make([][]byte, defaultCandidateRecipients/2)
@@ -244,14 +240,9 @@ func TestAgeEntryStanzaLimit(t *testing.T) {
 	}
 	reencrypt := func(stanzas int) string {
 		recipients := make([]age.Recipient, stanzas)
-		for i := range recipients[1:] {
-			extra, genErr := age.GenerateX25519Identity()
-			if genErr != nil {
-				t.Fatal(genErr)
-			}
-			recipients[i] = extra.Recipient()
+		for i := range recipients {
+			recipients[i] = identities[0].(*age.X25519Identity).Recipient()
 		}
-		recipients[stanzas-1] = identities[0].(*age.X25519Identity).Recipient()
 		var b strings.Builder
 		a := armor.NewWriter(&b)
 		w, encErr := age.Encrypt(a, recipients...)
