@@ -1,0 +1,16 @@
+canary: ENC[AES256_GCM,data:EWVkRwFwIJ/S2PHGufVfGUf3Fcj/kTA=,iv:lHVenW/Eci+cA64F/t2BqpEUJGUxD2bwLwMNfswHDs4=,tag:cLUyBYAZiW9ZrWDpRZTgLQ==,type:str]
+sops:
+  age:
+    - enc: |
+        -----BEGIN AGE ENCRYPTED FILE-----
+        YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IHNzaC1lZDI1NTE5IHBCbWVMZyBvK2ZV
+        NmU5cG1ld3Erci84YXBMb3Q3YXVQdlp2ZHJYQUZEMXhvRFE3dTFFCjE0cmYrMVdP
+        bG9GbTFXYXF2ZUNYdUlST1FhVGdhQXZUR1BwRjBzQXJzbEEKLS0tIG1MNWFEVk1R
+        VEdhdlE0SW5vTCsrNWtNb1o5TThHdTd2N1VOaGVWRUEwTWsKX6MUyMOomd16eg4S
+        WiYZDAq4QJjAcULxuqm5lj8encC+cpIc68KEGYxJ5V5S6E47XmN5ZH0LCMAJ4zdF
+        fpRZww==
+        -----END AGE ENCRYPTED FILE-----
+      recipient: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIChHNe7iF6WVroISYSnhEInTmqOXgCIb+nT9QBnmRUZi
+  lastmodified: "2026-12-14T09:51:37Z"
+  mac: ENC[AES256_GCM,data:rj5B4NrKfN+25AgvmPhGBKrcmUy/xz++VbQekxRaBrjAR6jzh070W5J+Bojg6wMVYgdMOONsKjtTVkRhpaGeypsilK3N6PTV/4damoAIZrZpVkLfEpvKeFRpMMPeh4kYc/60tzn2yKQqRIOsDhPfoUh4UtwTy02c0MLGD3jaJKM=,iv:BCQiYpbv4D+ac5g4NmXwcNj0l7KKrrtNiyHyGLtxWVs=,tag:kPpw34b1e1aqCMLSyuS+lQ==,type:str]
+  version: 3.13.3

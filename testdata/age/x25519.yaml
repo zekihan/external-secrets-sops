@@ -1,0 +1,15 @@
+canary: ENC[AES256_GCM,data:Q8t2qWrBksWBOmDSVtoDvrdt,iv:/YqRoQ8Q8WNwTMPaOnshLtWrCdVH0AAujUEfKYeu/C8=,tag:zj/J9Mb45qd3e7QKtzPDtA==,type:str]
+sops:
+  age:
+    - enc: |
+        -----BEGIN AGE ENCRYPTED FILE-----
+        YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBFVExZNHpoN3BvdStVeGFB
+        bEdMbDlhOWtPdFNmeTZUS29RellnYWlvSmhJCkNBL3lpWVZ1Y0sybWJkWllOdHZm
+        MXA0YzVIZlNNOG8wSUUrcjhBWENVTVEKLS0tIHRYWW1GV0huTFJhUzhwUGR4Ymo1
+        OVByQnVYeXRUQ2U4Y01aY0hQZEpIMnMKP/yWYv89C8hIX6B9gY4aUW46FnTS2Jex
+        KjmxQPzc6y99+49HZqcQumroYRbN9y8c/kSwJgl5LbHw3wRzeve5hQ==
+        -----END AGE ENCRYPTED FILE-----
+      recipient: age17jc9ncn8vpajqjq3sfcpuyp30netw68qm3jnmez6asngdeg0zd6qcqv2nd
+  lastmodified: "2026-12-14T09:51:37Z"
+  mac: ENC[AES256_GCM,data:4V6f6KJGutSVuppK0k6dLu9Y6Ip0waPuoqgnTWNhFt4Ed1dXmYxMUalcj74yMf80oEQJsL9ytkcE7XH0JlfTbrdAkXh6qHbmXVYuKADz/eihhqV5DzZRAJSTACNUzgHIaflyi7ktNuie/OpDEvBJ/duob9CHCWf5OiAwXLh2PQI=,iv:BRSJCYo1OVdmFRktxN+oRFnLVLxJTK2tIxltYd8AP2Y=,tag:C3liTihpBJKYLw0KtEII9g==,type:str]
+  version: 3.13.3

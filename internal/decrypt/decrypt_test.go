@@ -3,9 +3,12 @@ package decrypt
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"filippo.io/age"
@@ -75,6 +78,61 @@ func TestPGP(t *testing.T) {
 	if err != nil || !bytes.Contains(plain, []byte("pgp-fixture")) {
 		t.Fatalf("PGP fixture failed: %v", err)
 	}
+}
+
+// testdata/age holds documents that SOPS 3.13.3 encrypted with age v1.3.2,
+// before age v1.4.0 deprecated parsing X25519 and SSH recipients. Each must
+// still pass policy and decrypt to the same plaintext with only its own key.
+func TestAgeKeyTypeFixtures(t *testing.T) {
+	const dir = "../../testdata/age/"
+	for _, tc := range []struct{ name, env, key string }{
+		{"x25519", "SOPS_AGE_KEY_FILE", "../../testdata/key.txt"},
+		{"hybrid", "SOPS_AGE_KEY_FILE", dir + "hybrid.txt"},
+		{"ssh-ed25519", "SOPS_AGE_SSH_PRIVATE_KEY_FILE", dir + "ssh-ed25519.pkcs8.hex"},
+		{"ssh-rsa", "SOPS_AGE_SSH_PRIVATE_KEY_FILE", dir + "ssh-rsa.pkcs8.hex"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := tc.key
+			if strings.HasSuffix(key, ".hex") {
+				key = sshKeyFile(t, key)
+			}
+			t.Setenv("SOPS_AGE_KEY_FILE", "")
+			if err := os.Unsetenv("SOPS_AGE_KEY_FILE"); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			t.Setenv(tc.env, key)
+			encrypted, err := os.ReadFile(dir + tc.name + ".yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "canary: age-" + tc.name + "-fixture\n"
+			plain, err := (SOPS{}).Decrypt(t.Context(), encrypted)
+			if err != nil || string(plain) != want {
+				t.Fatalf("got %q, %v; want %q", plain, err, want)
+			}
+		})
+	}
+}
+
+// sshKeyFile writes a hex PKCS #8 fixture key as the PEM file SOPS reads.
+func sshKeyFile(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := hex.DecodeString(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "id")
+	key := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	if err = os.WriteFile(file, key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
 }
 
 func TestWrongAgeIdentity(t *testing.T) {
