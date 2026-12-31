@@ -6,6 +6,8 @@ Startup validates configuration before listening. HTTP starts while cache restor
 
 The cache directory must be private and writable by the process. Each repository URL/branch pair receives its own directory. A fingerprint prevents restoring a snapshot with incompatible scope, path, or limits. Corrupt Git caches are moved aside under a timestamped `.invalid-` name before fetching afresh; periodically remove these diagnostic directories during maintenance. No plaintext cache exists.
 
+Relative local Git paths resolve against the working directory at startup. A relative path and its resolved absolute path share a cache. Older caches keyed by a relative path alone remain on disk, but lack the original working directory. Plan for a fresh fetch on upgrade if you use a relative path.
+
 A Kubernetes deployment can use `emptyDir` for the encrypted cache; it survives a container restart but not replacement of the pod. Restoring a cached encrypted revision still needs local decryption credentials and must pass the current metadata policy. Redis is optional and cannot prevent initial secret availability. During bootstrap disable Redis until its own credentials and service exist.
 
 A refresh deadline prevents late publication, but cannot forcibly stop embedded SOPS backend calls. Monitor `updating`, `lastAttempt`, and snapshot age to detect stuck operations. On termination the service stops new work, drains HTTP, and waits at most `server.shutdownTimeout`; Kubernetes termination grace should exceed that by ten seconds.

@@ -48,6 +48,14 @@ func New(cfg config.Config, token string) (*Repository, error) {
 	if err := plumbing.NewBranchReferenceName(cfg.Git.Branch).Validate(); err != nil {
 		return nil, errors.New("invalid Git branch")
 	}
+	// Use the same resolved path for the cache directory, fingerprint and fetch.
+	if strings.HasPrefix(cfg.Git.URL, "./") || strings.HasPrefix(cfg.Git.URL, "../") {
+		path, err := filepath.Abs(cfg.Git.URL)
+		if err != nil {
+			return nil, errors.New("cannot resolve local Git path")
+		}
+		cfg.Git.URL = path
+	}
 	sum := sha256.Sum256([]byte(cfg.Git.URL + "\x00" + cfg.Git.Branch))
 	r := &Repository{cfg: cfg, dir: filepath.Join(cfg.Git.CacheDir, hex.EncodeToString(sum[:]))}
 	if token != "" {
