@@ -36,12 +36,13 @@ type Marker struct {
 	ValidatedAt time.Time `json:"validatedAt"`
 }
 type Repository struct {
-	cfg     config.Config
-	dir     string
-	auth    transport.AuthMethod
-	repo    *git.Repository
-	stage   string
-	fetched string
+	cfg               config.Config
+	dir               string
+	auth              transport.AuthMethod
+	repo              *git.Repository
+	stage             string
+	fetched           string
+	invalidMarkerSeen bool
 }
 
 func New(cfg config.Config, token string) (*Repository, error) {
@@ -94,6 +95,10 @@ func (r *Repository) Cached() (Marker, error) {
 	return m, nil
 }
 
+type malformedMarkerError struct{}
+
+func (malformedMarkerError) Error() string { return "validated cache metadata invalid" }
+
 func (r *Repository) marker() (Marker, error) {
 	var m Marker
 	f, err := os.Open(filepath.Join(r.dir, "validated.json"))
@@ -102,18 +107,49 @@ func (r *Repository) marker() (Marker, error) {
 	}
 	defer func() { _ = f.Close() }()
 	b, err := io.ReadAll(io.LimitReader(f, 4097))
-	if err != nil || len(b) > 4096 || json.Unmarshal(b, &m) != nil ||
+	if err != nil {
+		return Marker{}, errors.New("cannot read validated cache metadata")
+	}
+	if len(b) > 4096 || json.Unmarshal(b, &m) != nil ||
 		(m.Generation != "" && m.Generation != "slot-0" && m.Generation != "slot-1") {
-		return Marker{}, errors.New("validated cache metadata invalid")
+		return Marker{}, malformedMarkerError{}
 	}
 	return m, nil
 }
 
+func (r *Repository) markerForFetch(ctx context.Context) (Marker, error) {
+	m, err := r.marker()
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		r.invalidMarkerSeen = false
+		return m, nil
+	}
+	// Confirm malformed metadata on a second fetch before moving both slots.
+	// I/O failures provide no evidence that the marker itself is corrupt.
+	invalid := errors.Is(err, malformedMarkerError{})
+	if !invalid || !r.invalidMarkerSeen {
+		r.invalidMarkerSeen = invalid
+		return Marker{}, errors.New("cannot identify validated Git cache")
+	}
+	if err := ctx.Err(); err != nil {
+		return Marker{}, err
+	}
+	archive := r.dir + ".invalid-" + time.Now().UTC().Format("20060102T150405.000000000")
+	if err := os.Rename(r.dir, archive); err != nil {
+		return Marker{}, errors.New("cannot preserve invalid Git cache")
+	}
+	r.invalidMarkerSeen = false
+	return Marker{}, nil
+}
+
 func (r *Repository) Fetch(ctx context.Context) (string, error) {
 	// The serialized syncer is the only writer. Never write into the validated slot.
-	m, markerErr := r.marker()
-	if markerErr != nil && !errors.Is(markerErr, os.ErrNotExist) {
-		return "", errors.New("cannot identify validated Git cache")
+	r.repo, r.stage, r.fetched = nil, "", ""
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	m, err := r.markerForFetch(ctx)
+	if err != nil {
+		return "", err
 	}
 
 	slot := "slot-0"
@@ -121,9 +157,6 @@ func (r *Repository) Fetch(ctx context.Context) (string, error) {
 		slot = "slot-1"
 	}
 	stage := filepath.Join(r.dir, slot)
-	r.repo = nil
-	r.stage = ""
-	r.fetched = ""
 	if err := os.MkdirAll(r.dir, 0o700); err != nil {
 		return "", errors.New("cannot create Git cache")
 	}
