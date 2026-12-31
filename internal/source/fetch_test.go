@@ -261,6 +261,127 @@ func TestCorruptMarkerPreservesSlots(t *testing.T) {
 	}
 }
 
+func TestRetryMalformedMarker(t *testing.T) {
+	cfg := testutil.Config(t)
+	remote := testutil.InitRepo(t, cfg.Git.URL, cfg.Git.Branch)
+	file := "generated/project/app/dev/values.yaml"
+	r, err := New(cfg, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := make(map[string]string)
+	for _, slot := range []string{"slot-0", "slot-1"} {
+		revision := testutil.Commit(t, remote, map[string][]byte{file: []byte(slot)})
+		if _, err := r.Fetch(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Save(t.Context(), revision, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		previous[slot] = revision
+	}
+	marker := filepath.Join(r.dir, "validated.json")
+	if err := os.Truncate(marker, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Fetch(t.Context()); err == nil {
+		t.Fatal("first malformed marker read did not stop the fetch")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := r.Fetch(ctx); err == nil {
+		t.Fatal("canceled retry succeeded")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("cache moved before an active retry", err)
+	}
+
+	tip := testutil.Commit(t, remote, map[string][]byte{file: []byte("next")})
+	if got, err := r.Fetch(t.Context()); err != nil || got != tip {
+		t.Fatalf("retry did not fetch the current tip: %s, %v", got, err)
+	}
+	archives, err := filepath.Glob(r.dir + ".invalid-*")
+	if err != nil || len(archives) != 1 {
+		t.Fatalf("expected one quarantined cache: %v, %v", archives, err)
+	}
+	for slot, revision := range previous {
+		saved, err := git.PlainOpen(filepath.Join(archives[0], slot))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := saved.CommitObject(plumbing.NewHash(revision)); err != nil {
+			t.Fatalf("lost validated revision in %s: %v", slot, err)
+		}
+	}
+	if _, err := r.Cached(); err == nil {
+		t.Fatal("fresh candidate was marked valid before Save")
+	}
+	if err := r.Save(t.Context(), tip, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := r.Cached(); err != nil || m.Revision != tip {
+		t.Fatalf("could not restore newly validated revision: %v", err)
+	}
+}
+
+func TestMarkerReadErrorPreservesCache(t *testing.T) {
+	r, err := New(testutil.Config(t), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A directory produces a read error, distinct from a successfully read empty file.
+	marker := filepath.Join(r.dir, "validated.json")
+	if err := os.MkdirAll(marker, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := r.Fetch(t.Context()); err == nil {
+			t.Fatal("fetch proceeded after a marker I/O error")
+		}
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("cache moved after a marker I/O error", err)
+	}
+}
+
+func TestRepairedMarkerResetsRetry(t *testing.T) {
+	cfg := testutil.Config(t)
+	remote := testutil.InitRepo(t, cfg.Git.URL, cfg.Git.Branch)
+	tip := testutil.Commit(t, remote, map[string][]byte{"file": []byte("one")})
+	r, err := New(cfg, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Fetch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Save(t.Context(), tip, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(r.dir, "validated.json")
+	valid, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := os.Truncate(marker, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Fetch(t.Context()); err == nil {
+			t.Fatal("isolated marker failure triggered a new cache")
+		}
+		if err := os.WriteFile(marker, valid, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Fetch(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if m, err := r.Cached(); err != nil || m.Revision != tip {
+			t.Fatalf("repaired marker lost the validated slot: %v", err)
+		}
+	}
+}
+
 func TestLegacyCacheRecovery(t *testing.T) {
 	cfg := testutil.Config(t)
 	remote := testutil.InitRepo(t, cfg.Git.URL, "main")

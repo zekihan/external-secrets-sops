@@ -36,17 +36,26 @@ type Marker struct {
 	ValidatedAt time.Time `json:"validatedAt"`
 }
 type Repository struct {
-	cfg     config.Config
-	dir     string
-	auth    transport.AuthMethod
-	repo    *git.Repository
-	stage   string
-	fetched string
+	cfg               config.Config
+	dir               string
+	auth              transport.AuthMethod
+	repo              *git.Repository
+	stage             string
+	fetched           string
+	invalidMarkerSeen bool
 }
 
 func New(cfg config.Config, token string) (*Repository, error) {
 	if err := plumbing.NewBranchReferenceName(cfg.Git.Branch).Validate(); err != nil {
 		return nil, errors.New("invalid Git branch")
+	}
+	// Use the same resolved path for the cache directory, fingerprint and fetch.
+	if strings.HasPrefix(cfg.Git.URL, "./") || strings.HasPrefix(cfg.Git.URL, "../") {
+		path, err := filepath.Abs(cfg.Git.URL)
+		if err != nil {
+			return nil, errors.New("cannot resolve local Git path")
+		}
+		cfg.Git.URL = path
 	}
 	sum := sha256.Sum256([]byte(cfg.Git.URL + "\x00" + cfg.Git.Branch))
 	r := &Repository{cfg: cfg, dir: filepath.Join(cfg.Git.CacheDir, hex.EncodeToString(sum[:]))}
@@ -56,32 +65,39 @@ func New(cfg config.Config, token string) (*Repository, error) {
 	return r, nil
 }
 
-// open also understands the pre-quota bare cache for offline upgrade recovery.
-func (r *Repository) open() error {
-	if r.repo != nil {
-		return nil
-	}
+// Cached selects the validated generation even after a rejected fetch candidate.
+func (r *Repository) Cached() (Marker, error) {
 	m, err := r.marker()
 	if err != nil {
-		return err
+		return Marker{}, err
 	}
+	if m.Fingerprint != r.cfg.Fingerprint() || !plumbing.IsHash(m.Revision) ||
+		m.ValidatedAt.IsZero() || m.ValidatedAt.After(time.Now()) {
+		return Marker{}, errors.New("validated cache metadata invalid")
+	}
+
 	dir := r.dir
 	if m.Generation != "" {
 		dir = filepath.Join(r.dir, m.Generation)
 	}
-	r.repo, err = git.PlainOpen(dir)
+	repo, err := git.PlainOpen(dir)
 	if err != nil {
-		return errors.New("cannot open validated Git cache")
+		return Marker{}, errors.New("cannot open validated Git cache")
 	}
 	if m.Generation == "" {
-		remote, e := r.repo.Remote("origin")
+		// Legacy bare caches record their upstream in the Git configuration.
+		remote, e := repo.Remote("origin")
 		if e != nil || len(remote.Config().URLs) != 1 || remote.Config().URLs[0] != r.cfg.Git.URL {
-			r.repo = nil
-			return errors.New("git cache remote mismatch")
+			return Marker{}, errors.New("git cache remote mismatch")
 		}
 	}
-	return nil
+	r.repo, r.stage, r.fetched = repo, "", ""
+	return m, nil
 }
+
+type malformedMarkerError struct{}
+
+func (malformedMarkerError) Error() string { return "validated cache metadata invalid" }
 
 func (r *Repository) marker() (Marker, error) {
 	var m Marker
@@ -91,18 +107,49 @@ func (r *Repository) marker() (Marker, error) {
 	}
 	defer func() { _ = f.Close() }()
 	b, err := io.ReadAll(io.LimitReader(f, 4097))
-	if err != nil || len(b) > 4096 || json.Unmarshal(b, &m) != nil ||
+	if err != nil {
+		return Marker{}, errors.New("cannot read validated cache metadata")
+	}
+	if len(b) > 4096 || json.Unmarshal(b, &m) != nil ||
 		(m.Generation != "" && m.Generation != "slot-0" && m.Generation != "slot-1") {
-		return Marker{}, errors.New("validated cache metadata invalid")
+		return Marker{}, malformedMarkerError{}
 	}
 	return m, nil
 }
 
+func (r *Repository) markerForFetch(ctx context.Context) (Marker, error) {
+	m, err := r.marker()
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		r.invalidMarkerSeen = false
+		return m, nil
+	}
+	// Confirm malformed metadata on a second fetch before moving both slots.
+	// I/O failures provide no evidence that the marker itself is corrupt.
+	invalid := errors.Is(err, malformedMarkerError{})
+	if !invalid || !r.invalidMarkerSeen {
+		r.invalidMarkerSeen = invalid
+		return Marker{}, errors.New("cannot identify validated Git cache")
+	}
+	if err := ctx.Err(); err != nil {
+		return Marker{}, err
+	}
+	archive := r.dir + ".invalid-" + time.Now().UTC().Format("20060102T150405.000000000")
+	if err := os.Rename(r.dir, archive); err != nil {
+		return Marker{}, errors.New("cannot preserve invalid Git cache")
+	}
+	r.invalidMarkerSeen = false
+	return Marker{}, nil
+}
+
 func (r *Repository) Fetch(ctx context.Context) (string, error) {
 	// The serialized syncer is the only writer. Never write into the validated slot.
-	m, markerErr := r.marker()
-	if markerErr != nil && !errors.Is(markerErr, os.ErrNotExist) {
-		return "", errors.New("cannot identify validated Git cache")
+	r.repo, r.stage, r.fetched = nil, "", ""
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	m, err := r.markerForFetch(ctx)
+	if err != nil {
+		return "", err
 	}
 
 	slot := "slot-0"
@@ -110,9 +157,6 @@ func (r *Repository) Fetch(ctx context.Context) (string, error) {
 		slot = "slot-1"
 	}
 	stage := filepath.Join(r.dir, slot)
-	r.repo = nil
-	r.stage = ""
-	r.fetched = ""
 	if err := os.MkdirAll(r.dir, 0o700); err != nil {
 		return "", errors.New("cannot create Git cache")
 	}
@@ -130,22 +174,6 @@ func (r *Repository) Fetch(ctx context.Context) (string, error) {
 	}
 	r.repo, r.stage, r.fetched = repo, slot, revision
 	return revision, nil
-}
-
-func (r *Repository) Cached() (Marker, error) {
-	var m Marker
-	if err := r.open(); err != nil {
-		return m, err
-	}
-	m, err := r.marker()
-	if err != nil {
-		return m, err
-	}
-	if m.Fingerprint != r.cfg.Fingerprint() || !plumbing.IsHash(m.Revision) ||
-		m.ValidatedAt.IsZero() || m.ValidatedAt.After(time.Now()) {
-		return Marker{}, errors.New("validated cache metadata invalid")
-	}
-	return m, nil
 }
 
 func (r *Repository) Save(ctx context.Context, revision string, at time.Time) error {
@@ -214,8 +242,10 @@ func (b *treeBudget) directory(
 }
 
 func (r *Repository) Documents(ctx context.Context, revision string) ([]Document, error) {
-	if err := r.open(); err != nil {
-		return nil, err
+	if r.repo == nil {
+		if _, err := r.Cached(); err != nil {
+			return nil, err
+		}
 	}
 	commit, err := r.repo.CommitObject(plumbing.NewHash(revision))
 	if err != nil {

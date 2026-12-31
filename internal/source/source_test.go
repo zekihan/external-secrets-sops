@@ -97,6 +97,55 @@ func TestGitLifecycle(t *testing.T) {
 		t.Fatal("offline cache unavailable")
 	}
 }
+func TestRelativeRepositoryCacheIdentity(t *testing.T) {
+	cfg := testutil.Config(t)
+	cfg.Git.URL = "./input"
+	first, second := t.TempDir(), t.TempDir()
+	file := "generated/project/app/dev/values.yaml"
+	seed := func(dir, value string) string {
+		t.Helper()
+		remote := testutil.InitRepo(t, filepath.Join(dir, "input"), cfg.Git.Branch)
+		return testutil.Commit(t, remote, map[string][]byte{file: []byte(value)})
+	}
+	a, b := seed(first, "one"), seed(second, "two")
+
+	t.Chdir(first)
+	r, err := New(cfg, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.Fetch(t.Context()); err != nil || got != a {
+		t.Fatalf("first fetch = %s, %v", got, err)
+	}
+	if err := r.Save(t.Context(), a, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(second)
+	other, err := New(cfg, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Cached(); err == nil {
+		t.Fatal("a different working directory restored the first repository")
+	}
+	if got, err := other.Fetch(t.Context()); err != nil || got != b {
+		t.Fatalf("second fetch = %s, %v", got, err)
+	}
+	if err := other.Save(t.Context(), b, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg.Git.URL = filepath.Join(first, "input")
+	original, err := New(cfg, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err := original.Cached(); err != nil || m.Revision != a {
+		t.Fatalf("absolute path did not restore the original repository: %v", err)
+	}
+}
+
 func TestCorruptCacheAndSelectedPaths(t *testing.T) {
 	cfg := testutil.Config(t)
 	remote := testutil.InitRepo(t, cfg.Git.URL, "main")

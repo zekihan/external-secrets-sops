@@ -4,7 +4,13 @@
 
 Startup validates configuration before listening. HTTP starts while cache restore and Git synchronization run in the background. `/livez` stays healthy through Git, SOPS, and Redis failures; `/readyz` is healthy only with a usable snapshot. Use liveness for startup probes so remote outages do not restart otherwise functional processes.
 
-The cache directory must be private and writable by the process. Each repository URL/branch pair receives its own directory. A fingerprint prevents restoring a snapshot with incompatible scope, path, or limits. Corrupt Git caches are moved aside under a timestamped `.invalid-` name before fetching afresh; periodically remove these diagnostic directories during maintenance. No plaintext cache exists.
+The cache directory must be private and writable by the process. Each repository URL/branch pair receives its own directory. A fingerprint prevents restoring a snapshot with incompatible scope, path, or limits. No plaintext cache exists.
+
+Relative local Git paths resolve against the working directory at startup. A relative path and its resolved absolute path share a cache. Older caches keyed by a relative path alone remain on disk, but lack the original working directory. Plan for a fresh fetch on upgrade if you use a relative path.
+
+If startup cannot restore a snapshot, the worker retries the cache before each refresh until it publishes a snapshot. Restoring a cached revision preserves its original validation time. Only successful remote validation renews freshness.
+
+If two consecutive fetch attempts in one process find a malformed `validated.json`, the worker moves the entire repository cache, including both slots, to a timestamped `.invalid-` sibling directory before fetching afresh. A marker read error or failed move stops that attempt and leaves the cache in place. Review quarantined directories during maintenance after confirming recovery.
 
 A Kubernetes deployment can use `emptyDir` for the encrypted cache; it survives a container restart but not replacement of the pod. Restoring a cached encrypted revision still needs local decryption credentials and must pass the current metadata policy. Redis is optional and cannot prevent initial secret availability. During bootstrap disable Redis until its own credentials and service exist.
 
