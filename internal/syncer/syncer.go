@@ -181,7 +181,6 @@ func jitter(d time.Duration) time.Duration {
 	return time.Duration(float64(d) * (0.9 + rand.Float64()*0.2))
 }
 func (w *Worker) Run(ctx context.Context) {
-	w.restore(ctx)
 	w.Trigger()
 	timer := time.NewTimer(jitter(w.cfg.Interval))
 	defer timer.Stop()
@@ -195,6 +194,12 @@ func (w *Worker) Run(ctx context.Context) {
 		}
 		if ctx.Err() != nil {
 			return
+		}
+		if w.store.Load() == nil {
+			w.restore(ctx)
+			if ctx.Err() != nil {
+				return
+			}
 		}
 		err := w.refresh(ctx)
 		if errors.Is(err, context.Canceled) && ctx.Err() != nil {

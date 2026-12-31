@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -278,6 +279,78 @@ func TestRetry(t *testing.T) {
 	testutil.Eventually(t, func() bool { return w.Status().Failures >= 3 })
 	cancel()
 	<-done
+}
+
+type delayedCache struct {
+	*source.Repository
+	reads int
+}
+
+func (s *delayedCache) Cached() (source.Marker, error) {
+	s.reads++
+	if s.reads == 1 {
+		return source.Marker{}, errors.New("cache temporarily unavailable")
+	}
+	return s.Repository.Cached()
+}
+
+func TestRetryCacheRestore(t *testing.T) {
+	for _, mode := range []string{"offline", "rejected candidate"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := testutil.Config(t)
+			cfg.Limits.DecryptWorkers = 1
+			cfg.Refresh.RetryMin = 5 * time.Millisecond
+			cfg.Refresh.RetryMax = 10 * time.Millisecond
+			remote := testutil.InitRepo(t, cfg.Git.URL, cfg.Git.Branch)
+			file := "generated/project/app/dev/values.yaml"
+			good := testutil.Commit(t, remote, map[string][]byte{file: []byte("a: one")})
+			repo, err := source.New(cfg, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := repo.Fetch(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Now().Add(-time.Hour)
+			if err := repo.Save(t.Context(), good, at); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "offline" {
+				if err := os.Rename(cfg.Git.URL, cfg.Git.URL+"-offline"); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Rename(cfg.Git.URL+"-offline", cfg.Git.URL) })
+			} else {
+				testutil.Commit(t, remote, map[string][]byte{file: []byte("a: [invalid]")})
+			}
+
+			restarted, err := source.New(cfg, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := &delayedCache{Repository: restarted}
+			store := new(snapshot.Store)
+			builder := snapshot.NewBuilder(cfg, testutil.Plain{})
+			w := New(cfg.Refresh, src, builder, store, testutil.Logger())
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() { w.Run(ctx); close(done) }()
+			testutil.Eventually(t, func() bool { return w.Status().Failures >= 3 })
+			cancel()
+			<-done
+
+			current := store.Load()
+			if current == nil || current.Revision() != good {
+				t.Fatal("failed refreshes did not recover the validated cache")
+			}
+			if !current.ValidatedAt().Equal(at) || current.Ready(time.Now(), time.Minute) {
+				t.Fatal("offline restoration renewed freshness")
+			}
+			if successes := w.Status().Successes; src.reads != 2 || successes != 0 {
+				t.Fatalf("cache reads = %d, refresh successes = %d", src.reads, successes)
+			}
+		})
+	}
 }
 
 func TestCompositionRollbackAndRestart(t *testing.T) {

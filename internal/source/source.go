@@ -64,31 +64,34 @@ func New(cfg config.Config, token string) (*Repository, error) {
 	return r, nil
 }
 
-// open also understands the pre-quota bare cache for offline upgrade recovery.
-func (r *Repository) open() error {
-	if r.repo != nil {
-		return nil
-	}
+// Cached selects the validated generation even after a rejected fetch candidate.
+func (r *Repository) Cached() (Marker, error) {
 	m, err := r.marker()
 	if err != nil {
-		return err
+		return Marker{}, err
 	}
+	if m.Fingerprint != r.cfg.Fingerprint() || !plumbing.IsHash(m.Revision) ||
+		m.ValidatedAt.IsZero() || m.ValidatedAt.After(time.Now()) {
+		return Marker{}, errors.New("validated cache metadata invalid")
+	}
+
 	dir := r.dir
 	if m.Generation != "" {
 		dir = filepath.Join(r.dir, m.Generation)
 	}
-	r.repo, err = git.PlainOpen(dir)
+	repo, err := git.PlainOpen(dir)
 	if err != nil {
-		return errors.New("cannot open validated Git cache")
+		return Marker{}, errors.New("cannot open validated Git cache")
 	}
 	if m.Generation == "" {
-		remote, e := r.repo.Remote("origin")
+		// Legacy bare caches record their upstream in the Git configuration.
+		remote, e := repo.Remote("origin")
 		if e != nil || len(remote.Config().URLs) != 1 || remote.Config().URLs[0] != r.cfg.Git.URL {
-			r.repo = nil
-			return errors.New("git cache remote mismatch")
+			return Marker{}, errors.New("git cache remote mismatch")
 		}
 	}
-	return nil
+	r.repo, r.stage, r.fetched = repo, "", ""
+	return m, nil
 }
 
 func (r *Repository) marker() (Marker, error) {
@@ -138,22 +141,6 @@ func (r *Repository) Fetch(ctx context.Context) (string, error) {
 	}
 	r.repo, r.stage, r.fetched = repo, slot, revision
 	return revision, nil
-}
-
-func (r *Repository) Cached() (Marker, error) {
-	var m Marker
-	if err := r.open(); err != nil {
-		return m, err
-	}
-	m, err := r.marker()
-	if err != nil {
-		return m, err
-	}
-	if m.Fingerprint != r.cfg.Fingerprint() || !plumbing.IsHash(m.Revision) ||
-		m.ValidatedAt.IsZero() || m.ValidatedAt.After(time.Now()) {
-		return Marker{}, errors.New("validated cache metadata invalid")
-	}
-	return m, nil
 }
 
 func (r *Repository) Save(ctx context.Context, revision string, at time.Time) error {
@@ -222,8 +209,10 @@ func (b *treeBudget) directory(
 }
 
 func (r *Repository) Documents(ctx context.Context, revision string) ([]Document, error) {
-	if err := r.open(); err != nil {
-		return nil, err
+	if r.repo == nil {
+		if _, err := r.Cached(); err != nil {
+			return nil, err
+		}
 	}
 	commit, err := r.repo.CommitObject(plumbing.NewHash(revision))
 	if err != nil {
